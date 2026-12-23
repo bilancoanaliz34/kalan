@@ -1936,10 +1936,12 @@ function portfoyOzet(filtre){
              15, 21, 28 … (n·(n+1)/2). %1'lik kademede K4 referansın
              %10 altındadır.
    FİYAT     referans × (1 − düşüş), aşağı yuvarlanır.
-   ADET      o fiyattan alış tutarına kaç adet giriyorsa (yukarı
-             yuvarlanır) × yüzde kaç düştüyse o kadar. Kademe fiyatı
-             ortalama maliyetin altındaysa adet iki katına çıkar —
-             ucuzladıkça daha çok topla.
+   ADET      o fiyattan alış tutarına kaç adet giriyorsa (en yakın tam
+             sayı) × kademe sırası: 1, 3, 6, 10, 15, 21, 28 katı. Çarpan
+             kademe oranından bağımsızdır; oranı değiştirmek kademelerin
+             yerini değiştirir, adetlerini değil. Kademe fiyatı ortalama
+             maliyetin altındaysa adet çarpanla katlanır — ucuzladıkça
+             daha çok topla.
    SATIŞ     kademe numarası kadar satış emri: K5 dolunca 5 emir. Her
              emir bir öncekinin %kademe üstünde, yukarı yuvarlanır.
              Her emrin adedi eşit: aşağı(kademe adedi × oran ÷ emir
@@ -2091,14 +2093,18 @@ function emirDurumu(sembol){
 
   for(let i = 0; i < n; i++){
     const sira = i + 1;                                 // K1, K2, … insan sırası
-    // Düşüş her kademede bir kademe daha artar: 1, 3, 6, 10, 15, 21, 28 …
-    const dusus = kadOran * sira * (sira + 1) / 2;
+    // Düşüş ve adet çarpanı aynı diziyi izler: 1, 3, 6, 10, 15, 21, 28 …
+    const kat = sira * (sira + 1) / 2;
+    const dusus = kadOran * kat;
     const fiyat = emAsagi(referans * (1 - dusus), adim);
     if(!(fiyat > 0)){ d.kesildi = true; break; }
-    // Alış tutarına o fiyattan kaç adet giriyorsa × yüzde kaç düştüyse o kadar.
-    const birim = emYukari(say(k.alisTutar) / fiyat, 1);
+    // Alış tutarına o fiyattan kaç adet giriyorsa (en yakın tam sayı), kademe
+    // sırası kadar katı. Çarpan düşüş yüzdesine değil kademe sırasına bağlı:
+    // kademe oranını değiştirince kademeler açılıp kapanır ama adetler sabit
+    // kalır. Kademe %1 iken ikisi aynı sayıdır — Excel'deki tablonun hali.
+    const birim = Math.max(1, Math.round(emKirp(say(k.alisTutar) / fiyat)));
     const ucuz = ortalama > 0 && fiyat < ortalama;
-    const adet = Math.round(birim * (dusus * 100) * (ucuz ? ucuzKat : 1));
+    const adet = Math.round(birim * kat * (ucuz ? ucuzKat : 1));
     const st = m ? (m.st[i] && typeof m.st[i] === 'object' ? m.st[i] : {b:false, ch:[]})
                  : {b:false, ch:[]};
     const dolu = !!st.b;
@@ -2118,7 +2124,7 @@ function emirDurumu(sembol){
     }
     const satilan = parcalar.filter(x => !x.elde);
     const satilanAdet = satilan.reduce((a,x) => a + x.q, 0);
-    const kademe = {i, sira, dusus, fiyat, adet, birim, ucuz, dolu, parcalar, satilan,
+    const kademe = {i, sira, dusus, kat, fiyat, adet, birim, ucuz, dolu, parcalar, satilan,
       satilanAdet, tutanAdet: dolu ? adet - satilanAdet : 0,
       satisAdet: parcalar.reduce((a,x) => a + x.q, 0)};
     d.kademeler.push(kademe);
@@ -3481,9 +3487,10 @@ function emDetay(d){
         <div class="etk" style="font-size:11.5px">−%${(kd.dusus*100)
           .toFixed(2).replace(/[.,]?0+$/,'').replace('.',',')}</div></td>
       <td class="sag sayi">${F(kd.fiyat)}</td>
-      <td class="sag sayi">${Q(kd.adet)}${kd.ucuz
-        ? `<div class="etk" style="font-size:11.5px;color:var(--maviY)"
-             title="Kademe fiyatı ortalama maliyetin altında">${d.ucuzKat}× maliyet altı</div>` : ''}
+      <td class="sag sayi">${Q(kd.adet)}
+        <div class="etk" style="font-size:11.5px">${Q(kd.birim)} × ${kd.kat}${kd.ucuz
+          ? ` <b style="color:var(--maviY)" title="Kademe fiyatı ortalama maliyetin altında"
+              >× ${d.ucuzKat}</b>` : ''}</div>
         <div class="etk" style="font-size:11.5px">${para(kd.fiyat*kd.adet, pb==='USD'?'USD':'TRY')}</div></td>
       <td>${alis}</td>
       <td class="krsatis">${satis}</td>
@@ -4620,9 +4627,10 @@ function kuralFormu(sembol){
       <b>Kademeler:</b> düşüş her basamakta bir kademe daha artar — kademe oranının
       1, 3, 6, 10, 15, 21, 28… katı. %1'lik kademede K4 referansın %10 altındadır.
       Kademe fiyatı referans × (1 − düşüş), aşağı yuvarlanır.
-      <br><b>Adet:</b> o fiyattan alış tutarına kaç adet giriyorsa (yukarı yuvarlanır),
-      yüzde kaç düştüyse o kadar katı. Referans 320, alış tutarı 500 TL, kademe %1 ise
-      K4 fiyatı 288, 500 TL'ye 2 adet girer, düşüş %10 → 20 adet. Kademe fiyatı ortalama
+      <br><b>Adet:</b> o fiyattan alış tutarına kaç adet giriyorsa (en yakın tam sayı),
+      kademe sırası kadar katı: 1, 3, 6, 10, 15, 21, 28. İlk kademe kabaca alış tutarı
+      kadardır, K4 on katıdır. Çarpan kademe oranından bağımsız — oranı büyütmek
+      kademeleri birbirinden uzaklaştırır, adetleri değiştirmez. Kademe fiyatı ortalama
       maliyetin altındaysa adet çarpanla katlanır — ucuzladıkça daha çok toplarsın.
       <br><b>Satış:</b> kademe numarası kadar satış emri açılır — K5 dolunca 5 emir.
       Her emir bir öncekinin %kademe üstünde, yukarı yuvarlanır. Emir adetleri eşit:
