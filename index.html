@@ -1927,20 +1927,29 @@ function portfoyOzet(filtre){
 
 /* ===================================================================
    EMİRLER — KADEME MERDİVENİ
-   Kripto sayfasındaki merdivenin aynısı. Tek farkı: dolan bir kademenin
-   tamamı değil, belirlediğin oranı (varsayılan %80) satışa çıkar —
-   kalanı pozisyonda birikir.
+   Excel'deki kademe tablosunun birebir karşılığı.
 
-   REFERANS  elle girilir, merdivenin tepesidir (K1). Girmezsen güncel
-             fiyat kullanılır; pozisyon merdivenden uzaklaştığında
-             referansı değiştirip kademeleri istediğin yere taşırsın.
-   ARALIK    referansın yüzdesi. Kademe fiyatı = ref − aralık × (2^i − 1).
-   ADET      K1 ve K2 birim kadar, sonrakiler ikiye katlanır.
-   SATIŞ     dolan kademe birim sayısınca parçaya bölünür, her parça bir
-             aralık yukarıya satış emri olur; parçaların toplamı kademe
-             adedinin satış oranı kadardır.
-   DÖNGÜ     satılan parça aynı kademenin geri alım (↺) emrine döner,
-             o emir dolunca parça yeniden satışa çıkar.
+   REFERANS  elle girilir, merdivenin tepesidir. Girmezsen güncel fiyat
+             kullanılır; pozisyon merdivenden uzaklaştığında referansı
+             değiştirip kademeleri istediğin yere taşırsın.
+   DÜŞÜŞ     her kademede bir kademe daha artar: kademe × 1, 3, 6, 10,
+             15, 21, 28 … (n·(n+1)/2). %1'lik kademede K4 referansın
+             %10 altındadır.
+   FİYAT     referans × (1 − düşüş), aşağı yuvarlanır.
+   ADET      o fiyattan alış tutarına kaç adet giriyorsa (yukarı
+             yuvarlanır) × yüzde kaç düştüyse o kadar. Kademe fiyatı
+             ortalama maliyetin altındaysa adet iki katına çıkar —
+             ucuzladıkça daha çok topla.
+   SATIŞ     kademe numarası kadar satış emri: K5 dolunca 5 emir. Her
+             emir bir öncekinin %kademe üstünde, yukarı yuvarlanır.
+             Her emrin adedi eşit: aşağı(kademe adedi × oran ÷ emir
+             sayısı). Oran varsayılan %75, kalanı pozisyonda birikir.
+   DÖNGÜ     satılan emir aynı kademenin geri alım (↺) emrine döner,
+             o dolunca satış emri yeniden açılır.
+
+   Yuvarlama Excel'deki gibi: alış aşağı, satış yukarı. Adım otomatik —
+   referans 100 TL üstündeyse tam sayı, altındaysa kuruş; kural formundan
+   değiştirilebilir.
 
    Merdiven saklanır (referans + dolum işaretleri), emirler her çizimde
    yeniden hesaplanır. Hiçbir emir kendiliğinden işleme yazılmaz — alış
@@ -1949,12 +1958,14 @@ function portfoyOzet(filtre){
    =================================================================== */
 
 const EMIR_VARSAYILAN = {
-  alisTutar: 0,      // K1'in tutarı — birim adet bundan çıkar
-  alisDusus: 0,      // kademe aralığı, referansın oranı
+  alisTutar: 0,      // her kademeye girecek temel tutar
+  alisDusus: 0,      // kademe oranı; düşüşler bunun 1, 3, 6, 10… katı
   alisKademe: 7,     // kaç kademe
-  satisOran: 0.8,    // dolan kademenin ne kadarı satışa çıkar
-  satisArtis: 0,     // satış aralığı (boşsa alış aralığıyla aynı)
-  minPozisyon: 0     // pozisyon bu tutarın altındaysa satış emri yok
+  satisOran: 0.75,   // dolan kademenin ne kadarı satışa çıkar
+  satisArtis: 0,     // satış oranı (boşsa kademe oranıyla aynı)
+  minPozisyon: 0,    // pozisyon bu tutarın altındaysa satış emri yok
+  ucuzKat: 2,        // kademe ortalama maliyetin altındaysa adet çarpanı
+  yuvarla: 0         // fiyat adımı: 0 = otomatik, 1 = tam TL, 0.01 = kuruş
 };
 const EMIR_ALAN = Object.keys(EMIR_VARSAYILAN);
 let emirSecili = '';           // merdiveni açık olan sembol
@@ -2009,6 +2020,22 @@ function emDurum(m, i){
 }
 
 const em2 = v => Math.round(say(v) * 100) / 100;     // kuruşa yuvarla
+/* Excel'deki ROUNDDOWN/ROUNDUP'ın karşılığı. Kayan nokta artığı yüzünden
+   303,0000000001 gibi bir değerin 304'e yuvarlanmaması için önce 9 haneye
+   sadeleştirilir. */
+const emKirp = v => Math.round(say(v) * 1e9) / 1e9;
+/* Çarpma sonucu da sadeleştirilir: 535 × 0,01 ikilik tabanda 5,3500000000000005
+   veriyor, ekrana ve karşılaştırmaya böyle bir sayı girmesin. */
+const emAsagi = (v, adim) => emKirp(Math.floor(emKirp(v / adim)) * adim);
+const emYukari = (v, adim) => emKirp(Math.ceil(emKirp(v / adim)) * adim);
+/* Fiyat adımı: kural boşsa 100 TL üstü hisselerde tam sayı, altında kuruş.
+   THYAO gibi üç haneli fiyatlarda Excel ile birebir aynı çıkar, FZLGY gibi
+   birkaç liralık hisselerde kademeler üst üste binmez. */
+function emAdim(kural, referans){
+  const el = say(kural && kural.yuvarla);
+  if(el > 0) return el;
+  return referans >= 100 ? 1 : 0.01;
+}
 const EMIR_YAKIN = 0.10;        // güncel fiyatın ±%10 bandı mavi gösterilir
 function emYakin(fiyat, guncel){
   return guncel > 0 && fiyat > 0 && Math.abs(fiyat - guncel) <= guncel * EMIR_YAKIN;
@@ -2047,46 +2074,52 @@ function emirDurumu(sembol){
     return d;
   }
 
-  const adim = em2(referans * say(k.alisDusus));
-  const satisAdim = say(k.satisArtis) > 0 ? em2(referans * say(k.satisArtis)) : adim;
-  const birim = Math.max(1, Math.round(say(k.alisTutar) / referans));
-  const n = Math.max(2, Math.min(15, Math.round(say(k.alisKademe) || 7)));
+  const kadOran = say(k.alisDusus);                     // bir kademelik oran
+  const satOran = say(k.satisArtis) > 0 ? say(k.satisArtis) : kadOran;
+  const adim = emAdim(k, referans);                     // fiyat yuvarlama adımı
+  const n = Math.max(1, Math.min(15, Math.round(say(k.alisKademe) || 7)));
   // Kapanışta tüm pozisyon satışa çıkar; normalde kuraldaki oran kadarı.
   const oran = kapanis ? 1 : Math.min(1, Math.max(0, say(k.satisOran)));
   // Maliyeti eksiye düşmüş hissede satış yoktur — ama kapatmak istiyorsan
   // bu kapı açılır, tik senin kararın.
   const satisKapali = !kapanis && (d.maliyetsiz || d.kucukPozisyon);
-  d.adim = adim; d.satisAdim = satisAdim; d.birim = birim; d.oran = oran;
-  d.satisKapali = satisKapali;
+  // Kademe fiyatı ortalama maliyetin altına inince adet katlanır.
+  const ucuzKat = Math.max(1, say(k.ucuzKat) || 1);
+  const ortalama = p.adet > 0 ? p.birimKendi : 0;
+  d.adim = adim; d.kadOran = kadOran; d.satOran = satOran;
+  d.oran = oran; d.satisKapali = satisKapali; d.ucuzKat = ucuzKat;
 
   for(let i = 0; i < n; i++){
-    const fiyat = em2(referans - adim * (Math.pow(2, i) - 1));
+    const sira = i + 1;                                 // K1, K2, … insan sırası
+    // Düşüş her kademede bir kademe daha artar: 1, 3, 6, 10, 15, 21, 28 …
+    const dusus = kadOran * sira * (sira + 1) / 2;
+    const fiyat = emAsagi(referans * (1 - dusus), adim);
     if(!(fiyat > 0)){ d.kesildi = true; break; }
-    const adet = birim * (i === 0 ? 1 : Math.pow(2, i - 1));
+    // Alış tutarına o fiyattan kaç adet giriyorsa × yüzde kaç düştüyse o kadar.
+    const birim = emYukari(say(k.alisTutar) / fiyat, 1);
+    const ucuz = ortalama > 0 && fiyat < ortalama;
+    const adet = Math.round(birim * (dusus * 100) * (ucuz ? ucuzKat : 1));
     const st = m ? (m.st[i] && typeof m.st[i] === 'object' ? m.st[i] : {b:false, ch:[]})
                  : {b:false, ch:[]};
     const dolu = !!st.b;
 
-    // satış parçaları: birim sayısınca fiyat basamağı, toplamı oran kadar.
-    // K1 taban pozisyondur, satışa çıkmaz — kapanışta o da satılır.
-    const parcaSayi = (i === 0 && !kapanis) ? 0 : Math.max(1, Math.round(adet / birim));
-    const satisAdet = Math.round(adet * oran);
+    // Kademe numarası kadar satış emri, her biri bir öncekinin %kademe üstünde.
+    // Emir adetleri eşit; bölümden artan pozisyonda kalır.
+    const parcaSayi = sira;
+    const parcaAdet = Math.floor(emKirp(adet * oran / parcaSayi));
     const parcalar = [];
-    if(parcaSayi > 0 && satisAdet > 0){
-      const temel = Math.floor(satisAdet / parcaSayi);
-      const fazla = satisAdet - temel * parcaSayi;
+    if(adet > 0 && parcaAdet > 0){
+      let sp = fiyat;
       for(let j = 0; j < parcaSayi; j++){
-        const q = temel + (j < fazla ? 1 : 0);
-        if(q <= 0) continue;
+        sp = emYukari(sp * (1 + satOran), adim);
         const ch = Array.isArray(st.ch) ? st.ch[j] : null;
-        parcalar.push({j, p: em2(fiyat + (j + 1) * satisAdim), q,
-          elde: !(ch && ch.h === false)});
+        parcalar.push({j, p: sp, q: parcaAdet, elde: !(ch && ch.h === false)});
       }
     }
     const satilan = parcalar.filter(x => !x.elde);
     const satilanAdet = satilan.reduce((a,x) => a + x.q, 0);
-    const kademe = {i, fiyat, adet, dolu, parcalar, satilan,
-      satilanAdet, tutanAdet: dolu ? adet - satilanAdet : 0, taban: i === 0,
+    const kademe = {i, sira, dusus, fiyat, adet, birim, ucuz, dolu, parcalar, satilan,
+      satilanAdet, tutanAdet: dolu ? adet - satilanAdet : 0,
       satisAdet: parcalar.reduce((a,x) => a + x.q, 0)};
     d.kademeler.push(kademe);
     if(dolu){ d.dolu++; if(satilan.length) d.parcali++; }
@@ -2206,10 +2239,12 @@ function emPozisyonaOtur(sembol){
   if(!d.hazir) return 0;
   const m = merdivenAl(sembol);
   m.st = [];
+  // Elindeki adedi üstten alta doğru kademelere dağıt: bir kademenin yarısını
+  // karşılayacak kadar hisse kaldıysa o kademe dolu sayılır.
   let kalan = d.adet, say_ = 0;
   for(let i = 0; i < d.kademeler.length; i++){
     const kd = d.kademeler[i];
-    if(kalan < kd.adet * 0.5) break;
+    if(kd.adet <= 0 || kalan < kd.adet * 0.5) break;
     emDurum(m, i).b = true;
     kalan -= kd.adet; say_++;
   }
@@ -3276,11 +3311,13 @@ function gorunumEmirler(){
     <div class="bas"><span>Merdiven kuralı</span>
       <span class="etk">her hisseye uygulanır, hisse bazında değiştirilebilir</span></div>
     <div class="izgara i4">
-      <div><p class="etk">K1 tutarı</p><p class="orta sayi">${para(g.alisTutar)}</p>
-        <p class="etk">birim adet bu tutardan çıkar</p></div>
-      <div><p class="etk">Kademe aralığı</p>
-        <p class="orta sayi">%${(say(g.alisDusus)*100).toFixed(1).replace('.',',')}</p>
-        <p class="etk">${say(g.alisKademe)} kademe · adet ikiye katlanarak</p></div>
+      <div><p class="etk">Alış tutarı</p><p class="orta sayi">${para(g.alisTutar)}</p>
+        <p class="etk">adet bu tutardan çıkar · maliyet altında ${say(g.ucuzKat)||2}×</p></div>
+      <div><p class="etk">Kademe oranı</p>
+        <p class="orta sayi">%${(say(g.alisDusus)*100).toFixed(2).replace(/[.,]?0+$/,'').replace('.',',')}</p>
+        <p class="etk">${say(g.alisKademe)} kademe · düşüş 1, 3, 6, 10… katı
+          (en alt −%${(say(g.alisDusus)*100*say(g.alisKademe)*(say(g.alisKademe)+1)/2)
+            .toFixed(1).replace('.',',')})</p></div>
       <div><p class="etk">Satışa çıkan</p>
         <p class="orta sayi">%${Math.round(say(g.satisOran)*100)}</p>
         <p class="etk">kalan %${100-Math.round(say(g.satisOran)*100)} pozisyonda birikir</p></div>
@@ -3380,7 +3417,8 @@ function emDetay(d){
     <div class="emaraclar">
       <span class="etk">Referans <b>${d.referans>0?F(d.referans):'–'}</b>${
         d.elleRef ? ' · elle girildi' : ' · güncel fiyat (girilmedi)'}${
-        d.hazir ? ` · aralık ${F(d.adim)} · birim ${Q(d.birim)} adet` : ''}</span>
+        d.hazir ? ` · kademe %${(d.kadOran*100).toFixed(2).replace(/[.,]?0+$/,'').replace('.',',')}`
+          + ` · ${d.kademeler.length} kademe · yuvarlama ${d.adim === 1 ? 'tam TL' : F(d.adim)}` : ''}</span>
       <span style="flex:1"></span>
       <button class="btn ${d.elleRef?'ikincil':''} ince" data-eylem="emReferans" data-sembol="${sm}">
         ${d.elleRef ? 'Referansı değiştir' : 'Referansı gir'}</button>
@@ -3399,14 +3437,15 @@ function emDetay(d){
 
   const satirlar = d.kademeler.map(kd => {
     let satis;
-    if(kd.taban && !d.kapanis) satis = '<span class="etk">Taban pozisyon, satış emri yok</span>';
-    else if(d.satisKapali) satis = `<span class="etk">${d.maliyetsiz
+    if(d.satisKapali) satis = `<span class="etk">${d.maliyetsiz
       ? 'Maliyet sıfırın altında — satış emri yok'
       : 'Pozisyon alt sınırın altında — satış emri yok'}</span>`;
     else if(!kd.dolu) satis = `<span class="etk">${d.kapanis
       ? 'Boş kademe — kapanışta alış yapılmıyor'
-      : 'Alış dolunca ' + kd.parcalar.length + ' satış emri açılır: ' +
-        kd.parcalar.map(x => F(x.p)).join(', ')}</span>`;
+      : (kd.parcalar.length
+          ? 'Alış dolunca ' + kd.parcalar.length + ' satış emri açılır, her biri '
+            + Q(kd.parcalar[0].q) + ' adet: ' + kd.parcalar.map(x => F(x.p)).join(', ')
+          : 'Satışa çıkacak adet 1\'in altında kalıyor')}</span>`;
     else satis = `<div class="krcipler">${kd.parcalar.map(x => x.elde
       ? `<button class="krcip ${x.yakin?'yakin':''} ${d.emirler.some(o => o.tip==='satis' && o.i===kd.i && o.j===x.j && o.hit)?'ulasti':''}"
           data-eylem="emDoldur" data-sembol="${sm}" data-tip="satis" data-i="${kd.i}" data-j="${x.j}"
@@ -3437,10 +3476,14 @@ function emDetay(d){
 
     const kz = kd.tutanAdet && d.guncel ? (d.guncel - kd.fiyat) * kd.tutanAdet : 0;
     return `<tr class="${kd.yakin?'emyakin':(kd.dolu?'emdolu':'')}">
-      <td><b>K${kd.i+1}</b>${kd.dolu?`<button class="emx" data-eylem="emBosalt"
-        data-sembol="${sm}" data-i="${kd.i}" title="Bu kademeyi boşalt">×</button>`:''}</td>
+      <td><b>K${kd.sira}</b>${kd.dolu?`<button class="emx" data-eylem="emBosalt"
+        data-sembol="${sm}" data-i="${kd.i}" title="Bu kademeyi boşalt">×</button>`:''}
+        <div class="etk" style="font-size:11.5px">−%${(kd.dusus*100)
+          .toFixed(2).replace(/[.,]?0+$/,'').replace('.',',')}</div></td>
       <td class="sag sayi">${F(kd.fiyat)}</td>
-      <td class="sag sayi">${Q(kd.adet)}
+      <td class="sag sayi">${Q(kd.adet)}${kd.ucuz
+        ? `<div class="etk" style="font-size:11.5px;color:var(--maviY)"
+             title="Kademe fiyatı ortalama maliyetin altında">${d.ucuzKat}× maliyet altı</div>` : ''}
         <div class="etk" style="font-size:11.5px">${para(kd.fiyat*kd.adet, pb==='USD'?'USD':'TRY')}</div></td>
       <td>${alis}</td>
       <td class="krsatis">${satis}</td>
@@ -4531,27 +4574,33 @@ function kuralFormu(sembol){
     secenekler: () => semboller.map(x => ({v:x, a:x})),
     on: s === '*' ? (semboller[0]||'') : s});
   alanlar.push(
-    {ad:'alisTutar', etiket:'K1 tutarı (TL) — birim adet bundan çıkar', tip:'sayi',
-      ipucu: ip(tl,'alisTutar','örn. 300')},
-    {ad:'alisYuzde', etiket:'Kademe aralığı (%)', tip:'sayi',
-      ipucu: ip(yzd,'alisDusus','örn. 2')},
+    {ad:'alisTutar', etiket:'Alış tutarı (TL) — adet bu tutardan çıkar', tip:'sayi',
+      ipucu: ip(tl,'alisTutar','örn. 500')},
+    {ad:'alisYuzde', etiket:'Kademe oranı (%) — düşüşler bunun 1, 3, 6, 10… katı', tip:'sayi',
+      ipucu: ip(yzd,'alisDusus','örn. 1')},
     {ad:'alisKademe', etiket:'Kademe sayısı', tip:'sayi',
       ipucu: ip(sy,'alisKademe','örn. 7')},
     {ad:'satisOran', etiket:'Satışa çıkan oran (%)', tip:'sayi',
-      ipucu: genelMi ? 'örn. 80' : (say(g.satisOran)>0
-        ? 'genel: %'+Math.round(say(g.satisOran)*100) : 'örn. 80')},
-    {ad:'satisYuzde', etiket:'Satış aralığı (%) — boşsa alış aralığıyla aynı', tip:'sayi',
+      ipucu: genelMi ? 'örn. 75' : (say(g.satisOran)>0
+        ? 'genel: %'+Math.round(say(g.satisOran)*100) : 'örn. 75')},
+    {ad:'satisYuzde', etiket:'Satış oranı (%) — boşsa kademe oranıyla aynı', tip:'sayi',
       ipucu: ip(yzd,'satisArtis','boş = aynı')},
+    {ad:'ucuzKat', etiket:'Maliyet altı adet çarpanı', tip:'sayi',
+      ipucu: genelMi ? 'örn. 2' : (say(g.ucuzKat)>0 ? 'genel: '+say(g.ucuzKat)+'×' : 'örn. 2')},
     {ad:'minPozisyon', etiket:'En az pozisyon tutarı (TL)', tip:'sayi',
-      ipucu: ip(tl,'minPozisyon','örn. 500')}
+      ipucu: ip(tl,'minPozisyon','örn. 500')},
+    {ad:'yuvarla', etiket:'Fiyat yuvarlama', tip:'secim',
+      secenekler: () => [{v:'', a:'Otomatik (100 TL üstü tam sayı)'},
+        {v:'1', a:'Tam TL'}, {v:'0.01', a:'Kuruş'}, {v:'0.05', a:'5 kuruş'}]}
   );
 
   const deger = {};
   if(mevcut){
     deger.sembol = mevcut.sembol;
-    ['alisTutar','alisKademe','minPozisyon'].forEach(a => {
+    ['alisTutar','alisKademe','minPozisyon','ucuzKat'].forEach(a => {
       if(mevcut[a] !== '' && mevcut[a] != null) deger[a] = mevcut[a];
     });
+    deger.yuvarla = say(mevcut.yuvarla) > 0 ? String(say(mevcut.yuvarla)) : '';
     if(mevcut.alisDusus !== '' && mevcut.alisDusus != null)
       deger.alisYuzde = +(say(mevcut.alisDusus)*100).toFixed(4);
     if(mevcut.satisArtis !== '' && mevcut.satisArtis != null)
@@ -4568,20 +4617,25 @@ function kuralFormu(sembol){
     baslik: genelMi ? 'Merdiven kuralı' : (mevcut ? s + ' kuralı' : 'Hisse kuralı'),
     alanlar, deger, genis: true,
     ekAlt: `<p class="etk" style="margin-top:-4px">
-      <b>Kademeler:</b> K1 referans fiyatta ve K1 tutarlık — birim adet budur. Sonraki
-      kademeler aralık × (2ⁿ−1) kadar aşağıda, adetleri 1, 1, 2, 4, 8… katı.
-      Referans 10 TL, K1 tutarı 300 TL, aralık %2 ise: 10,00 × 30 · 9,80 × 30 · 9,40 × 60 ·
-      8,60 × 120 · 7,00 × 240…
-      <br><b>Satış:</b> dolan kademe birim sayısınca parçaya bölünür, her parça bir aralık
-      yukarıya satış emri olur. Parçaların toplamı kademe adedinin satışa çıkan oranı kadardır —
-      %80'de 60 adetlik kademenin 48'i satılır, 12'si pozisyonda birikir. K1 taban pozisyondur,
-      hiç satılmaz. Satılan parça aynı kademenin geri alım (↺) emrine döner.
+      <b>Kademeler:</b> düşüş her basamakta bir kademe daha artar — kademe oranının
+      1, 3, 6, 10, 15, 21, 28… katı. %1'lik kademede K4 referansın %10 altındadır.
+      Kademe fiyatı referans × (1 − düşüş), aşağı yuvarlanır.
+      <br><b>Adet:</b> o fiyattan alış tutarına kaç adet giriyorsa (yukarı yuvarlanır),
+      yüzde kaç düştüyse o kadar katı. Referans 320, alış tutarı 500 TL, kademe %1 ise
+      K4 fiyatı 288, 500 TL'ye 2 adet girer, düşüş %10 → 20 adet. Kademe fiyatı ortalama
+      maliyetin altındaysa adet çarpanla katlanır — ucuzladıkça daha çok toplarsın.
+      <br><b>Satış:</b> kademe numarası kadar satış emri açılır — K5 dolunca 5 emir.
+      Her emir bir öncekinin %kademe üstünde, yukarı yuvarlanır. Emir adetleri eşit:
+      aşağı(kademe adedi × oran ÷ emir sayısı). %75'te 40 adetlik K4'ün her emri 7 adet,
+      toplam 28; kalan 12 adet pozisyonda birikir. Satılan emir aynı kademenin geri alım
+      (↺) emrine döner, o dolunca satış emri yeniden açılır.
       <br><b>En az pozisyon:</b> bir hissenin toplam değeri bu tutarın altındaysa o hisseye
       hiç satış emri verilmez. Ortalama maliyeti sıfıra inmiş hisselerde de satış emri üretilmez.
       ${od && od.hazir ? `<br><br><b>${kacir(od.sembol)}</b> şu anki kuralla:
-        referans ${para(od.referans, od.paraBirimi, 2)} · aralık ${para(od.adim, od.paraBirimi, 2)} ·
-        birim ${od.birim} adet · ${od.kademeler.length} kademe ·
-        toplam plan ${para(od.planTutar, od.paraBirimi==='USD'?'USD':'TRY')}.` : ''}
+        referans ${para(od.referans, od.paraBirimi, 2)} · ${od.kademeler.length} kademe ·
+        en alt kademe ${para(od.sonFiyat, od.paraBirimi, 2)} ·
+        toplam plan ${para(od.planTutar, od.paraBirimi==='USD'?'USD':'TRY')} /
+        ${od.planAdet.toLocaleString('tr-TR')} adet.` : ''}
       ${genelMi ? '<br>Bu kural, kendi kuralı olmayan tüm hisselere uygulanır.'
                 : '<br>Boş bıraktığın alanlarda genel kural geçerli olur.'}</p>`,
     sil: mevcut ? () => {
@@ -4598,7 +4652,9 @@ function kuralFormu(sembol){
         alisKademe:  bos('alisKademe')  ? '' : Math.round(say(v.alisKademe)),
         satisOran:   bos('satisOran')   ? '' : Math.min(100, say(v.satisOran)) / 100,
         satisArtis:  bos('satisYuzde')  ? '' : say(v.satisYuzde) / 100,
-        minPozisyon: bos('minPozisyon') ? '' : say(v.minPozisyon)
+        ucuzKat:     bos('ucuzKat')     ? '' : Math.max(1, say(v.ucuzKat)),
+        minPozisyon: bos('minPozisyon') ? '' : say(v.minPozisyon),
+        yuvarla:     say(v.yuvarla) > 0 ? say(v.yuvarla) : ''
       };
       D.emirKurallari = (D.emirKurallari||[]).filter(k => k.id !== kayit.id
         && !(genelMi && (!k.sembol || k.sembol === '*'))
